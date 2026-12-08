@@ -80,7 +80,9 @@ async function buildCredential(): Promise<Credential> {
 async function db(): Promise<import("firebase-admin/firestore").Firestore> {
   if (!adminPromise) {
     adminPromise = (async () => {
-      const { default: admin } = await import("firebase-admin/app");
+      // NOTE: use the module namespace, not `.default` — under Next's
+      // server bundling the synthetic default export is undefined.
+      const admin = await import("firebase-admin/app");
       const { getFirestore } = await import("firebase-admin/firestore");
       const credential = await buildCredential();
       const existing = admin.getApps();

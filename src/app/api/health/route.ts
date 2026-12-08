@@ -2,6 +2,9 @@ import { backendStatus } from "@/server/repositories";
 import { wifSettingsFromEnv } from "@/server/integrations/gcp-wif";
 import { json } from "@/server/http";
 
+/** Always computed live: Vercel may prerender this route otherwise. */
+export const dynamic = "force-dynamic";
+
 /** GET /api/health — deploy smoke test (no secrets, no state). */
 export async function GET() {
   return json({
