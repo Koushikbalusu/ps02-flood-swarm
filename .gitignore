@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+dist/
+coverage/
+*.log
+.DS_Store
+.env
+.env*.local
+!.env.example
+# Service-account keys must never be committed.
+*-key.json
+service-account*.json
+credentials*.json
+# Build artifacts
+generated_images/
