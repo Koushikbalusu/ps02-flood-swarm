@@ -35,8 +35,9 @@ export function geminiConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY);
 }
 
-function modelName(): string {
-  return process.env.GEMINI_MODEL || "gemini-2.0-flash";
+/** Configured model, defaulting to the current flash-lite model. */
+export function geminiModelName(): string {
+  return (process.env.GEMINI_MODEL ?? "").trim() || "gemini-3.5-flash-lite";
 }
 
 /** Normalize free-text supply mentions to scenario supply-type tokens. */
@@ -74,7 +75,7 @@ export async function parseReliefRequest(
   try {
     const { GoogleGenerativeAI } = await import("@google/generative-ai");
     const client = new GoogleGenerativeAI(process.env.GEMINI_API_KEY as string);
-    const model = client.getGenerativeModel({ model: modelName() });
+    const model = client.getGenerativeModel({ model: geminiModelName() });
     const timer = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error("timeout")), MODEL_TIMEOUT_MS),
     );

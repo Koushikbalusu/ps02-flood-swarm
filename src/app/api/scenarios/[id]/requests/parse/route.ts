@@ -1,6 +1,6 @@
 export const runtime = "nodejs";
 import { NextRequest } from "next/server";
-import { parseReliefRequest } from "@/server/integrations/gemini";
+import { geminiModelName, parseReliefRequest } from "@/server/integrations/gemini";
 import { parseRequestSchema, formatIssues } from "@/server/validation";
 import { getSession } from "@/server/session";
 import { throttle } from "@/server/ratelimit";
@@ -33,7 +33,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     // unknown_camp still carries a review (supply type + quantity), so the
     // client can pre-fill the form; only a null review is a hard failure.
     const ok = result.status === "ok" || result.status === "unknown_camp";
-    return json({ ok, ...result, geminiModel: process.env.GEMINI_MODEL || "gemini-2.0-flash" });
+    return json({ ok, ...result, geminiModel: geminiModelName() });
   } catch (err) {
     return clientError(toMessage(err), toStatus(err));
   }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  geminiModelName,
   interpretModelOutput,
   normalizeSupplyType,
   parseReliefRequest,
@@ -39,6 +40,14 @@ describe("gemini parsing", () => {
     expect(res.status).toBe("unknown_camp");
     expect(res.review?.campLocationId).toBeNull();
     expect(res.error).toMatch(/Camp Z/);
+  });
+
+  it("defaults to gemini-3.5-flash-lite unless overridden", () => {
+    delete process.env.GEMINI_MODEL;
+    expect(geminiModelName()).toBe("gemini-3.5-flash-lite");
+    process.env.GEMINI_MODEL = "custom-model";
+    expect(geminiModelName()).toBe("custom-model");
+    delete process.env.GEMINI_MODEL;
   });
 
   it("normalizes supply-type phrasing", () => {
