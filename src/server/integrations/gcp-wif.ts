@@ -1,20 +1,26 @@
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Credential } from "firebase-admin/app";
 
 /**
- * Google Workload Identity Federation (WIF) credential for Vercel.
+ * Google Workload Identity Federation (WIF) auth for Vercel, via the
+ * SUPPORTED path: Application Default Credentials backed by an
+ * external-account JSON file.
  *
- * Production auth path: the Vercel deployment mints a short-lived OIDC
- * token (request header `x-vercel-oidc-token`, or `VERCEL_OIDC_TOKEN` env).
- * We exchange it via Google STS for a short-lived access token that
- * impersonates a scoped service account (roles/datastore.user only).
- * No long-lived keys exist anywhere: nothing to commit, rotate, or leak.
+ * Why a file and not a Credential object: neither firebase-admin
+ * (`admin.credential.*` whitelist rejects custom wrappers at Firestore
+ * client init) nor `@google-cloud/firestore` Settings (only accepts
+ * `keyFilename` / `{client_email, private_key}` key shapes) accept a
+ * programmatic external-account credential. But the ADC file format fully
+ * supports external accounts — file-sourced OIDC subject tokens, STS
+ * exchange, and service-account impersonation are all stock
+ * google-auth-library behavior. So this module stages two 0600 files per
+ * instance (the current OIDC token + the external-account JSON pointing
+ * at it) and aims GOOGLE_APPLICATION_CREDENTIALS at the config.
  *
- * google-auth-library only supports file- or URL-sourced subject tokens,
- * so the current OIDC token is staged to a 0600 file on every use —
- * Vercel rotates the token, and a cached file would go stale.
+ * The token file is rewritten on every repository operation because
+ * Vercel rotates the OIDC token (60–90 min TTL); a stale file would break
+ * the next STS refresh after a warm instance outlives it.
  */
 
 export interface WifSettings {
@@ -50,11 +56,25 @@ export function impersonationUrl(serviceAccountEmail: string): string {
   );
 }
 
-let subjectTokenPath: string | null = null;
+export interface StagedWif {
+  configPath: string;
+  tokenPath: string;
+}
 
-/** Stage the current Vercel OIDC token to a private file; returns its path. */
-async function stageSubjectToken(): Promise<string> {
-  if (!subjectTokenPath) subjectTokenPath = join(tmpdir(), `ps02-vercel-oidc-${process.pid}`);
+function tokenPath(): string {
+  return join(tmpdir(), `ps02-vercel-oidc-${process.pid}`);
+}
+
+function configPath(): string {
+  return join(tmpdir(), `ps02-wif-config-${process.pid}.json`);
+}
+
+/**
+ * Stage (or refresh) the ADC files for WIF. Safe to call per operation:
+ * two small file writes, no network. Must run inside a request scope on
+ * Vercel so getVercelOidcToken() can see the function token header.
+ */
+export async function ensureWifAuth(settings: WifSettings): Promise<StagedWif> {
   const { getVercelOidcToken } = await import("@vercel/oidc");
   let token: string;
   try {
@@ -66,37 +86,20 @@ async function stageSubjectToken(): Promise<string> {
         "Local runs use the in-memory store instead.",
     );
   }
-  await fs.writeFile(subjectTokenPath, token, { mode: 0o600 });
-  return subjectTokenPath;
-}
-
-/**
- * Build a firebase-admin Credential backed by WIF. Offline until the first
- * getAccessToken() call, which performs the live STS exchange + impersonation.
- */
-export async function createWifCredential(settings: WifSettings): Promise<Credential> {
-  const { ExternalAccountClient } = await import("google-auth-library");
-  const file = await stageSubjectToken();
-  const client = ExternalAccountClient.fromJSON({
+  const tPath = tokenPath();
+  await fs.writeFile(tPath, token, { mode: 0o600 });
+  const cPath = configPath();
+  const config = {
     type: "external_account",
     audience: wifAudience(settings),
     subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
     token_url: "https://sts.googleapis.com/v1/token",
     service_account_impersonation_url: impersonationUrl(settings.serviceAccountEmail),
-    credential_source: { file },
-  });
-  if (!client) {
-    throw new Error(
-      "Could not build the Workload Identity Federation client. " +
-        "Check GOOGLE_WIF_POOL_ID and GOOGLE_WIF_PROVIDER_ID.",
-    );
-  }
-  return {
-    async getAccessToken() {
-      await stageSubjectToken(); // Vercel rotates the token; never reuse a stale one.
-      const { token } = await client.getAccessToken();
-      if (!token) throw new Error("Google STS exchange returned an empty access token.");
-      return { access_token: token, expires_in: 3500 };
-    },
+    credential_source: { file: tPath },
   };
+  await fs.writeFile(cPath, JSON.stringify(config), { mode: 0o600 });
+  if (process.env.GOOGLE_APPLICATION_CREDENTIALS !== cPath) {
+    process.env.GOOGLE_APPLICATION_CREDENTIALS = cPath;
+  }
+  return { configPath: cPath, tokenPath: tPath };
 }

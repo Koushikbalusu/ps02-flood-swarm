@@ -1,6 +1,7 @@
+import { promises as fs } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  createWifCredential,
+  ensureWifAuth,
   impersonationUrl,
   wifAudience,
   wifSettingsFromEnv,
@@ -41,11 +42,18 @@ function setEnv(vars: Record<string, string>): void {
   }
 }
 
-/** Unsigned dummy JWT with a far-future expiry (offline construction only). */
+/** Unsigned dummy JWT with a far-future expiry (offline staging only). */
 function dummyJwt(): string {
   const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
   return `${b64({ alg: "none", typ: "JWT" })}.${b64({ sub: "test", iat: 1, exp: 9999999999 })}.sig`;
 }
+
+const WIF_ENV = {
+  GOOGLE_CLOUD_PROJECT_NUMBER: "123",
+  GOOGLE_WIF_POOL_ID: "vercel-pool",
+  GOOGLE_WIF_PROVIDER_ID: "vercel-oidc",
+  FIRESTORE_SERVICE_ACCOUNT_EMAIL: "sa@p.iam.gserviceaccount.com",
+};
 
 describe("wif settings", () => {
   it("returns null unless all four WIF variables are set", () => {
@@ -60,12 +68,7 @@ describe("wif settings", () => {
   });
 
   it("parses complete settings and formats audience + impersonation URL", () => {
-    setEnv({
-      GOOGLE_CLOUD_PROJECT_NUMBER: "123",
-      GOOGLE_WIF_POOL_ID: "vercel-pool",
-      GOOGLE_WIF_PROVIDER_ID: "vercel-oidc",
-      FIRESTORE_SERVICE_ACCOUNT_EMAIL: "sa@p.iam.gserviceaccount.com",
-    });
+    setEnv(WIF_ENV);
     const s = wifSettingsFromEnv();
     expect(s).toMatchObject({ projectNumber: "123", poolId: "vercel-pool" });
     expect(wifAudience(s!)).toBe(
@@ -77,26 +80,21 @@ describe("wif settings", () => {
   });
 
   it("fails clearly when no OIDC token is available (nothing leaks)", async () => {
-    setEnv({
-      GOOGLE_CLOUD_PROJECT_NUMBER: "123",
-      GOOGLE_WIF_POOL_ID: "pool",
-      GOOGLE_WIF_PROVIDER_ID: "provider",
-      FIRESTORE_SERVICE_ACCOUNT_EMAIL: "sa@p.iam.gserviceaccount.com",
-    });
-    const s = wifSettingsFromEnv()!;
-    await expect(createWifCredential(s)).rejects.toThrow(/OIDC federation/i);
+    setEnv(WIF_ENV);
+    await expect(ensureWifAuth(wifSettingsFromEnv()!)).rejects.toThrow(/OIDC federation/i);
   });
 
-  it("builds a credential offline when a token is present (no network yet)", async () => {
-    setEnv({
-      GOOGLE_CLOUD_PROJECT_NUMBER: "123",
-      GOOGLE_WIF_POOL_ID: "pool",
-      GOOGLE_WIF_PROVIDER_ID: "provider",
-      FIRESTORE_SERVICE_ACCOUNT_EMAIL: "sa@p.iam.gserviceaccount.com",
-      VERCEL_OIDC_TOKEN: dummyJwt(),
-    });
-    const cred = await createWifCredential(wifSettingsFromEnv()!);
-    expect(typeof cred.getAccessToken).toBe("function");
+  it("stages ADC files offline when a token is present (no network yet)", async () => {
+    const jwt = dummyJwt();
+    setEnv({ ...WIF_ENV, VERCEL_OIDC_TOKEN: jwt });
+    const staged = await ensureWifAuth(wifSettingsFromEnv()!);
+    const raw = await fs.readFile(staged.configPath, "utf8");
+    const config = JSON.parse(raw) as { type: string; audience: string; credential_source: { file: string } };
+    expect(config.type).toBe("external_account");
+    expect(config.audience).toContain("/workloadIdentityPools/vercel-pool/providers/vercel-oidc");
+    expect(config.credential_source.file).toBe(staged.tokenPath);
+    expect(await fs.readFile(staged.tokenPath, "utf8")).toBe(jwt);
+    expect(process.env.GOOGLE_APPLICATION_CREDENTIALS).toBe(staged.configPath);
   });
 });
 
@@ -109,14 +107,7 @@ describe("backend selection", () => {
     setEnv({ VERCEL: "1" });
     expect(backendStatus()).toBe("misconfigured");
 
-    setEnv({
-      VERCEL: "1",
-      FIRESTORE_PROJECT_ID: "promptwars-flood-swarm",
-      GOOGLE_CLOUD_PROJECT_NUMBER: "123",
-      GOOGLE_WIF_POOL_ID: "pool",
-      GOOGLE_WIF_PROVIDER_ID: "provider",
-      FIRESTORE_SERVICE_ACCOUNT_EMAIL: "sa@p.iam.gserviceaccount.com",
-    });
+    setEnv({ VERCEL: "1", FIRESTORE_PROJECT_ID: "promptwars-flood-swarm", ...WIF_ENV });
     expect(backendStatus()).toBe("firestore");
     expect(firestoreConfigured()).toBe(true);
   });
