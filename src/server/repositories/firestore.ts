@@ -1,4 +1,4 @@
-import type { Firestore } from "@google-cloud/firestore";
+import { Firestore } from "@google-cloud/firestore";
 import type { ScenarioState } from "@/domain/types";
 import type { ScenarioRepository } from "./types";
 import { ensureWifAuth, wifSettingsFromEnv } from "@/server/integrations/gcp-wif";
@@ -66,7 +66,6 @@ function serviceAccountJson(): string | null {
  * previous firebase-admin wrapper threw HERE on Vercel.
  */
 export async function createFirestoreDb(): Promise<Firestore> {
-  const { Firestore } = await import("@google-cloud/firestore");
   const pid = projectId();
   const did = databaseId();
   const wif = wifSettingsFromEnv();
