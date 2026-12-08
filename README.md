@@ -19,6 +19,7 @@ npm run dev        # http://localhost:3000
 Run checks:
 
 ```bash
+npm run lint       # eslint (flat config: next-plugin + react-hooks + unescaped entities)
 npm run typecheck  # tsc --noEmit
 npm test           # vitest run (unit + integration)
 npm run build      # production build
@@ -74,49 +75,81 @@ Post-pickup cancellation is refused — stock already left the supplier — and 
 The simulation advances one waypoint per `POST …/simulate` tick and only progresses while the
 dashboard is open and polling (1.5 s, paused when the tab is hidden or nothing is active).
 
-## Google services
+## Google services (hosting is Vercel; Google provides data + AI)
 
 | Service | Real job | Config |
 |---|---|---|
-| Cloud Run | Hosts this Next.js app (standalone Dockerfile) | `gcloud run deploy …` (see below) |
-| Firestore | Persists scenarios; one document per workspace; transactional commits | `FIRESTORE_PROJECT_ID`, `FIRESTORE_DATABASE_ID` |
-| Gemini API | Parses free text into a reviewable request form (never dispatches directly) | `GEMINI_API_KEY` (Secret Manager), `GEMINI_MODEL` |
-| Secret Manager | Supplies `GEMINI_API_KEY` (and optionally `GOOGLE_WEATHER_API_KEY`) to Cloud Run | `--set-secrets` on deploy |
+| Firestore (Native mode, `(default)`) | Persists scenarios; one document per workspace; transactional commits | `FIRESTORE_PROJECT_ID=promptwars-flood-swarm`, `FIRESTORE_DATABASE_ID=(default)` |
+| Workload Identity Federation | Keyless production auth: Vercel OIDC → STS → impersonates a scoped service account | `GOOGLE_CLOUD_PROJECT_NUMBER`, `GOOGLE_WIF_POOL_ID`, `GOOGLE_WIF_PROVIDER_ID`, `FIRESTORE_SERVICE_ACCOUNT_EMAIL` |
+| Gemini API | Parses free text into a reviewable request form (never dispatches directly) | `GEMINI_API_KEY` (sensitive Vercel env var), `GEMINI_MODEL` |
 | Weather API | Optional live conditions at a camp’s lat/lng (conditions only) | `GOOGLE_WEATHER_API_KEY` |
 
-Without keys the app runs fully on the in-memory repository + simulation; the UI labels what is
-unavailable. Production uses the Cloud Run service identity for Firestore (no committed keys).
+Local dev and tests use the in-memory repository; the UI labels what is unavailable.
+On Vercel, a missing Firestore configuration fails loudly (`/api/health` reports
+`"backend": "misconfigured"` and writes return HTTP 503) instead of silently using memory.
+Firestore security rules stay in locked mode: the browser never touches Firestore —
+every read/write goes through server routes using the Admin SDK, so IAM on the service
+account (`roles/datastore.user` only) is the access control. No keys are committed.
 
-## Deploy (Cloud Run)
+## Deploy (Vercel dashboard + Cloud Shell)
 
-```bash
-gcloud config set project YOUR_PROJECT_ID
-gcloud services enable run.googleapis.com firestore.googleapis.com secretmanager.googleapis.com
-# Firestore: create a Native-mode database (default) in the console once.
-# Secrets: echo -n "KEY" | gcloud secrets create GEMINI_API_KEY --data-file=-
-gcloud run deploy ps02-flood-swarm --source . --region YOUR_REGION \
-  --set-env-vars FIRESTORE_PROJECT_ID=YOUR_PROJECT_ID,FIRESTORE_DATABASE_ID="(default)" \
-  --set-secrets GEMINI_API_KEY=GEMINI_API_KEY:latest
-```
-
-Smoke test: `GET /api/health` → `{ ok: true, … }`.
+1. Push this repo to GitHub and **Import** it in Vercel. Framework preset: Next.js.
+   Root Directory: `./` (the repo root is the app). Build command: `npm run build`.
+2. In the Vercel project: **Settings > Security > OIDC federation** → enable it and pick
+   the **Team** issuer mode. Copy the **team slug** — the issuer is
+   `https://oidc.vercel.com/<TEAM_SLUG>`.
+3. In Google Cloud Shell (`gcloud config set project promptwars-flood-swarm`):
+   ```bash
+   gcloud services enable iam.googleapis.com iamcredentials.googleapis.com \
+     sts.googleapis.com firestore.googleapis.com
+   gcloud iam service-accounts create vercel-ps02 --display-name="Vercel PS02 dispatch"
+   export SA=vercel-ps02@promptwars-flood-swarm.iam.gserviceaccount.com
+   gcloud projects add-iam-policy-binding promptwars-flood-swarm \
+     --member="serviceAccount:$SA" --role="roles/datastore.user"
+   gcloud iam workload-identity-pools create vercel-pool --location=global \
+     --display-name="Vercel OIDC pool"
+   gcloud iam workload-identity-pools providers create-oidc vercel-oidc \
+     --location=global --workload-identity-pool=vercel-pool \
+     --issuer-uri="https://oidc.vercel.com/<TEAM_SLUG>" \
+     --attribute-mapping="google.subject=assertion.sub" \
+     --allowed-audiences="https://vercel.com/<TEAM_SLUG>"
+   export NUM=$(gcloud projects describe promptwars-flood-swarm --format="value(projectNumber)")
+   gcloud iam service-accounts add-iam-policy-binding "$SA" \
+     --role="roles/iam.serviceAccountTokenCreator" \
+     --member="principalSet://iam.googleapis.com/projects/$NUM/locations/global/workloadIdentityPools/vercel-pool/*" \
+     --condition="expression=assertion.sub.startsWith('owner:<TEAM_SLUG>:project:<PROJECT_NAME>:'),title=vercel-ps02-scope,description=Only this Vercel project"
+   ```
+   Replace `<TEAM_SLUG>` (Vercel dashboard: team Settings > General) and `<PROJECT_NAME>`
+   (Vercel project name). If the STS exchange ever rejects the audience, remove
+   `--allowed-audiences` from the provider and retry.
+4. In Vercel (**Settings > Environment Variables**), add for Production (and Preview):
+   `FIRESTORE_PROJECT_ID=promptwars-flood-swarm`, `FIRESTORE_DATABASE_ID=(default)`,
+   `GOOGLE_CLOUD_PROJECT_NUMBER=<NUM from step 3>`, `GOOGLE_WIF_POOL_ID=vercel-pool`,
+   `GOOGLE_WIF_PROVIDER_ID=vercel-oidc`,
+   `FIRESTORE_SERVICE_ACCOUNT_EMAIL=<SA from step 3>`. Mark `GEMINI_API_KEY` sensitive.
+   Optional: `GEMINI_MODEL`, `GOOGLE_WEATHER_API_KEY`. See `.env.example` for sources.
+5. **Redeploy** (Deployments > ⋯ > Redeploy) so the functions pick up the variables.
+6. Smoke test: `GET /api/health` → `{ ok: true, backend: "firestore", … }`, then run the
+   full flood demo in an incognito window (see “Replay the demo”).
 
 ## Official criteria → where they live
 
 | Criterion | Evidence |
 |---|---|
 | 1. Code quality | `src/domain/*` pure functions with typed I/O; thin `src/app/api/*` handlers; `src/server/*` IO boundary |
-| 2. Security | Session-cookie workspaces + ownership checks (`session.ts`, `http.ts`); zod validation; origin check; throttled Gemini; secrets server-only; `.gitignore` blocks keys |
+| 2. Security | Session-cookie workspaces + ownership checks (`session.ts`, `http.ts`); zod validation; origin check; throttled Gemini; keyless WIF auth + sensitive server-only env vars; locked Firestore rules with server-only Admin SDK; `.gitignore` blocks keys |
 | 3. Efficiency | Deterministic routing/inventory (no model calls); transactions hold no external calls; 1.5 s polling only while active, paused when hidden/finished |
-| 4. Testing | `tests/unit/*` (routing, supply, selection, commit, reroute, reopen, blocked, Gemini outputs, validation) + `tests/integration/*` (seeded delivery, isolation, reset) |
+| 4. Testing | `tests/unit/*` (routing, supply, selection, commit, reroute, reopen, blocked, Gemini outputs, WIF settings, validation) + `tests/integration/*` (seeded delivery, isolation, reset); `npm run lint`; local HTTP smoke of the full demo against the production build |
 | 5. Accessibility | Landmarks, labeled forms with errors, keyboard-first (map has form equivalents), visible focus, `aria-live` order updates, reduced-motion CSS, text route summaries + shapes beyond color |
 | 6. Alignment | Weather/supply/routing/dispatch agents + orchestrator; pickup leg in eligibility; closure replan from current waypoint; needs_review + resume |
 | 7. Google services | Table above; each service does a real job and the UI reports its status |
 
 ## Scope notes
 
-- Omitted: live Weather API key (adapter + UI ready, unverified without a key), browser smoke test
-  (no browser tooling in this environment).
+- Omitted or unverified: live Weather API key (adapter + UI ready, unverified without a key);
+  live WIF/STS exchange and Gemini parsing against real keys (unit-tested offline; verify on the
+  deployed URL); browser automation (no browser tooling here — the local HTTP smoke script drives
+  the same routes the UI calls).
 - Tooling discrepancy (briefing vs checklist): the participant briefing describes Antigravity setup as
   **optional** (“participants can build with any tool”), while a separate checklist lists it as a
   prerequisite. Built with Muse Code; no Antigravity setup was performed. Confirm with the organizer

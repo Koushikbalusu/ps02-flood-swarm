@@ -34,11 +34,8 @@ export interface OwnedScenario {
 export async function requireOwnedScenario(scenarioId: string): Promise<OwnedScenario> {
   const repo = getRepository();
   const entry = await repo.load(scenarioId).catch((err: unknown) => {
-    throw new Error(
-      err instanceof Error && err.message.includes("not configured")
-        ? "CONFIG_ERROR:Firestore is not configured for this deployment."
-        : "Scenario not found.",
-    );
+    if (err instanceof Error && err.message.includes("CONFIG_ERROR:")) throw err;
+    throw new Error("Scenario not found.");
   });
   if (!entry) throw new Error("Scenario not found.");
   const session = getSession();

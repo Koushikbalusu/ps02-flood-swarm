@@ -1,3 +1,4 @@
+export const runtime = "nodejs";
 import { NextRequest } from "next/server";
 import { randomUUID } from "crypto";
 import { orchestrator } from "@/domain/orchestrator";

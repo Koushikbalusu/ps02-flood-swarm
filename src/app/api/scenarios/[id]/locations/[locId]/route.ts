@@ -1,3 +1,4 @@
+export const runtime = "nodejs";
 import { NextRequest } from "next/server";
 import { locationSchema, formatIssues } from "@/server/validation";
 import { clientError, json, originOk, requireOwnedScenario, toMessage, toStatus } from "@/server/http";

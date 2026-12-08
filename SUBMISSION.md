@@ -10,11 +10,13 @@
   confirm size with `git count-objects -vH && du -sh .git` (must stay under 10 MB).
 - Do NOT commit `.env`, `*-key.json`, or service-account files (see `.gitignore` / `.env.example`).
 
-## Link 2 — Public Cloud Run URL
+## Link 2 — Public Vercel URL
 
-- URL: **PENDING — deploy per README, then paste the `https://…run.app` URL here.**
-- Keep the service available until winners are announced. Verify `/api/health` returns
-  `{ ok: true }` and the demo runs end to end on the public URL before submitting.
+- URL: **PENDING — deploy per README (Vercel dashboard + Cloud Shell WIF steps),
+  then paste the `https://…vercel.app` URL here.**
+- Keep the deployment available until winners are announced. Verify `/api/health` returns
+  `{ ok: true, backend: "firestore" }` and the demo runs end to end on the public URL
+  before submitting.
 
 ## Link 3 — Public LinkedIn post URL
 
@@ -38,10 +40,10 @@ Inputs: manual setup + simulated weather/vehicle movement/ETAs (all labeled); Ge
 weather only where keys are configured, and the manual path always works. Decisions (inventory,
 Dijkstra routing, dispatch choice, reroutes) are deterministic code, not model calls.
 
-Stack: Next.js 14 + TypeScript (strict) on Cloud Run, Firestore transactions, Gemini API parsing,
-Secret Manager, optional Google Weather API.
+Stack: Next.js 14 + TypeScript (strict) on Vercel, Firestore transactions via keyless
+Workload Identity Federation, Gemini API parsing, optional Google Weather API.
 
-Demo: [CLOUD_RUN_URL] · Code: [GITHUB_URL]
+Demo: [VERCEL_URL] · Code: [GITHUB_URL]
 
 #PromptWars #NIAT #Hackathon #FloodRelief #Logistics #NextJS #GoogleCloud
 
@@ -49,7 +51,7 @@ Demo: [CLOUD_RUN_URL] · Code: [GITHUB_URL]
 
 ## 60-second judging demo script (ends with reroute + delivery)
 
-1. Open the Cloud Run URL → **Run flood demo**.
+1. Open the Vercel URL → **Run flood demo**.
 2. Dispatch panel → request “100 water_kits for Camp A” → **Dispatch**. Point out: “Supplier A
    skipped — 60 of 100 kits available.”
 3. **Run simulation** → narrate: “Reserved at Supplier B, picked up, heading over Bridge Road.”
@@ -61,6 +63,6 @@ Demo: [CLOUD_RUN_URL] · Code: [GITHUB_URL]
 ## Final three-link checklist
 
 - [ ] Public GitHub repo, one branch, < 10 MB, clone URL ends in `.git`
-- [ ] Public Cloud Run URL stays up; `/api/health` OK; demo replayed on the public URL
+- [ ] Public Vercel URL stays up; `/api/health` shows `backend: "firestore"`; demo replayed on the public URL
 - [ ] Public LinkedIn post published (draft above); post URL collected
 - [ ] All three links submitted through the Innovator Dashboard during the ON-GOING window

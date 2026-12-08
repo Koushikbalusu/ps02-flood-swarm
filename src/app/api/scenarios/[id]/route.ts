@@ -1,3 +1,5 @@
+export const runtime = "nodejs";
+import { backendStatus } from "@/server/repositories";
 import { clientError, json, requireOwnedScenario, toMessage, toStatus } from "@/server/http";
 
 interface Params {
@@ -13,7 +15,7 @@ export async function GET(_req: Request, { params }: Params) {
     const weather = Boolean(process.env.GOOGLE_WEATHER_API_KEY);
     return json({
       ok: true,
-      backend: process.env.FIRESTORE_PROJECT_ID ? "firestore" : "memory",
+      backend: backendStatus(),
       integrations: { gemini, weather },
       state,
     });

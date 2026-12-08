@@ -1,3 +1,4 @@
+export const runtime = "nodejs";
 import { NextRequest } from "next/server";
 import { randomUUID } from "crypto";
 import { roadSchema, formatIssues } from "@/server/validation";

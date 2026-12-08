@@ -1,3 +1,4 @@
+export const runtime = "nodejs";
 import { NextRequest } from "next/server";
 import { parseReliefRequest } from "@/server/integrations/gemini";
 import { parseRequestSchema, formatIssues } from "@/server/validation";

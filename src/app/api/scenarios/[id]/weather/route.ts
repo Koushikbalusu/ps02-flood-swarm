@@ -1,3 +1,4 @@
+export const runtime = "nodejs";
 import { NextRequest } from "next/server";
 import { recordReading } from "@/domain/weather";
 import { fetchCurrentConditions, weatherConfigured } from "@/server/integrations/weather-api";

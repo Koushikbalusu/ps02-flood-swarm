@@ -14,3 +14,6 @@ service-account*.json
 credentials*.json
 # Build artifacts
 generated_images/
+
+# TypeScript build info
+*.tsbuildinfo

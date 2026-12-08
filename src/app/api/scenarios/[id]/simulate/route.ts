@@ -1,3 +1,4 @@
+export const runtime = "nodejs";
 import { NextRequest } from "next/server";
 import { orchestrator } from "@/domain/orchestrator";
 import { clientError, json, originOk, requireOwnedScenario, toMessage, toStatus } from "@/server/http";

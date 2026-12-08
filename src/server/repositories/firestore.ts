@@ -1,13 +1,24 @@
+import type { Credential } from "firebase-admin/app";
 import type { ScenarioState } from "@/domain/types";
 import type { ScenarioRepository } from "./types";
+import { createWifCredential, wifSettingsFromEnv } from "@/server/integrations/gcp-wif";
 
 /**
- * Firestore repository for Cloud Run production.
- * Uses the Cloud Run service identity (Application Default Credentials);
- * no service-account keys are committed or read. Each scenario is one
- * document so a Firestore transaction covers every atomic change.
- * Lazy-initializes firebase-admin so local builds never require credentials.
+ * Firestore repository for Vercel production.
+ * Uses short-lived Workload Identity Federation credentials (Vercel OIDC ->
+ * Google STS -> service-account impersonation); no keys are committed,
+ * stored, or logged. Falls back to a service-account JSON env var or local
+ * Application Default Credentials for non-Vercel use.
+ *
+ * Lazy-initializes firebase-admin so builds and local runs never require
+ * credentials. Each scenario is one document, so one Firestore transaction
+ * covers every atomic change.
  */
+
+/** True only on real Vercel infrastructure (builds and functions). */
+export function isVercelProduction(): boolean {
+  return process.env.VERCEL === "1";
+}
 
 const COLLECTION = "ps02_scenarios";
 
@@ -19,21 +30,62 @@ interface DocShape {
 
 let adminPromise: Promise<import("firebase-admin/firestore").Firestore> | null = null;
 
+function projectId(): string {
+  const id = (process.env.FIRESTORE_PROJECT_ID ?? "").trim();
+  if (!id) {
+    throw new Error(
+      "CONFIG_ERROR:Firestore is not configured: set FIRESTORE_PROJECT_ID " +
+        "(and FIRESTORE_DATABASE_ID) as Vercel environment variables. See .env.example.",
+    );
+  }
+  return id;
+}
+
+function databaseId(): string {
+  return (process.env.FIRESTORE_DATABASE_ID ?? "").trim() || "(default)";
+}
+
+/** Optional service-account JSON fallback (sensitive; prefer WIF on Vercel). */
+function serviceAccountJson(): string | null {
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!raw) return null;
+  try {
+    JSON.parse(raw);
+    return raw;
+  } catch {
+    throw new Error("CONFIG_ERROR:FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON.");
+  }
+}
+
+async function buildCredential(): Promise<Credential> {
+  const wif = wifSettingsFromEnv();
+  if (wif) return createWifCredential(wif);
+  const saJson = serviceAccountJson();
+  if (saJson) {
+    const { cert } = await import("firebase-admin/app");
+    return cert(JSON.parse(saJson) as Parameters<typeof cert>[0]);
+  }
+  if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+    const { applicationDefault } = await import("firebase-admin/app");
+    return applicationDefault();
+  }
+  throw new Error(
+    "CONFIG_ERROR:Firestore credentials are missing: configure Workload Identity " +
+      "Federation (GOOGLE_CLOUD_PROJECT_NUMBER, GOOGLE_WIF_POOL_ID, " +
+      "GOOGLE_WIF_PROVIDER_ID, FIRESTORE_SERVICE_ACCOUNT_EMAIL) or " +
+      "FIREBASE_SERVICE_ACCOUNT_JSON. See .env.example.",
+  );
+}
+
 async function db(): Promise<import("firebase-admin/firestore").Firestore> {
   if (!adminPromise) {
     adminPromise = (async () => {
-      const admin = await import("firebase-admin/app");
+      const { default: admin } = await import("firebase-admin/app");
       const { getFirestore } = await import("firebase-admin/firestore");
-      const projectId = process.env.FIRESTORE_PROJECT_ID;
-      if (!projectId) {
-        throw new Error(
-          "Firestore is not configured: set FIRESTORE_PROJECT_ID (and FIRESTORE_DATABASE_ID).",
-        );
-      }
+      const credential = await buildCredential();
       const existing = admin.getApps();
-      const app = existing[0] ?? admin.initializeApp({ projectId });
-      const databaseId = process.env.FIRESTORE_DATABASE_ID || "(default)";
-      return getFirestore(app, databaseId);
+      const app = existing[0] ?? admin.initializeApp({ projectId: projectId(), credential });
+      return getFirestore(app, databaseId());
     })();
   }
   return adminPromise;
@@ -94,7 +146,12 @@ export function createFirestoreRepository(): ScenarioRepository {
   };
 }
 
-/** True when production persistence is configured. */
+/** True when production Firestore has a project plus a credential path. */
 export function firestoreConfigured(): boolean {
-  return Boolean(process.env.FIRESTORE_PROJECT_ID);
+  if (!(process.env.FIRESTORE_PROJECT_ID ?? "").trim()) return false;
+  return (
+    wifSettingsFromEnv() !== null ||
+    Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON) ||
+    Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS)
+  );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { TopBar } from "@/components/TopBar";
 import { ScenarioMap } from "@/components/ScenarioMap";
@@ -123,7 +124,7 @@ function DispatchInner() {
     return (
       <main id="main">
         <p className="notice warn">
-          No workspace selected. <a href="/">Go home</a> and run the demo or create a scenario.
+          No workspace selected. <Link href="/">Go home</Link> and run the demo or create a scenario.
         </p>
       </main>
     );
